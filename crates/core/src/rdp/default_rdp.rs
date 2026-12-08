@@ -85,8 +85,9 @@ pub fn sync(path: &Path, options: &RdpOptions) -> Result<()> {
             "authentication level",
             format!("i:{}", if options.skip_cert_warning { 0 } else { 2 }),
         ),
+        ("prompt for credentials", "i:0".into()),
     ];
-    let mut seen = [false; 7];
+    let mut seen = [false; 8];
     let mut updated = String::new();
     for line in contents.lines() {
         let key = line.split_once(':').map(|(key, _)| key);
@@ -130,7 +131,9 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("Default.rdp");
-        let original = encode("full address:s:主机\r\nredirectclipboard:i:0\r\n");
+        let original = encode(
+            "full address:s:主机\r\nredirectclipboard:i:0\r\nprompt for credentials:i:1\r\n",
+        );
         fs::OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -149,6 +152,8 @@ mod tests {
         assert!(updated.starts_with(&[0xff, 0xfe]));
         let text = decode(&updated).unwrap();
         assert!(text.contains("full address:s:主机\r\nredirectclipboard:i:1\r\n"));
+        assert!(text.contains("prompt for credentials:i:0\r\n"));
+        assert!(!text.contains("prompt for credentials:i:1"));
         options.skip_cert_warning = false;
         sync(&path, &options).unwrap();
         assert!(

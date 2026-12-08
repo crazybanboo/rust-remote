@@ -2,7 +2,8 @@ use crate::model::{CREDENTIAL_PREFIX, ParsedAddress, validate_credentials};
 use anyhow::{Context, Result, ensure};
 use windows::{
     Win32::Security::Credentials::{
-        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE_GENERIC, CREDENTIALW, CredDeleteW, CredWriteW,
+        CRED_PERSIST_LOCAL_MACHINE, CRED_TYPE, CRED_TYPE_DOMAIN_PASSWORD, CRED_TYPE_GENERIC,
+        CREDENTIALW, CredDeleteW, CredWriteW,
     },
     core::{PCWSTR, PWSTR},
 };
@@ -21,11 +22,22 @@ fn target_name(host: &str) -> Result<Vec<u16>> {
     wide(&format!("{CREDENTIAL_PREFIX}{host}"))
 }
 
+fn delete_type(target: &[u16], kind: CRED_TYPE) -> Result<()> {
+    match unsafe { CredDeleteW(PCWSTR(target.as_ptr()), kind, None) } {
+        Err(error) if error.code() == windows::Win32::Foundation::ERROR_NOT_FOUND.to_hresult() => {
+            Ok(())
+        }
+        result => result.context("无法删除远程桌面凭据"),
+    }
+}
+
 pub fn write(host: &str, username: &str, password: &str) -> Result<()> {
     validate_credentials(host, username, password)?;
     ensure!(!password.is_empty(), "无法写入空密码凭据");
     let target = target_name(host)?;
     let username = wide(username)?;
+    // Remove any preexisting Domain Password entry so mstsc uses the generic credential we write.
+    delete_type(&target, CRED_TYPE_DOMAIN_PASSWORD)?;
     let mut blob = Zeroizing::new(Vec::with_capacity(password.encode_utf16().count() * 2));
     blob.extend(password.encode_utf16().flat_map(u16::to_le_bytes));
     let credential = CREDENTIALW {
@@ -42,12 +54,8 @@ pub fn write(host: &str, username: &str, password: &str) -> Result<()> {
 
 pub fn delete(host: &str) -> Result<()> {
     let target = target_name(host)?;
-    match unsafe { CredDeleteW(PCWSTR(target.as_ptr()), CRED_TYPE_GENERIC, None) } {
-        Err(error) if error.code() == windows::Win32::Foundation::ERROR_NOT_FOUND.to_hresult() => {
-            Ok(())
-        }
-        result => result.context("无法删除远程桌面凭据"),
-    }
+    delete_type(&target, CRED_TYPE_GENERIC)?;
+    delete_type(&target, CRED_TYPE_DOMAIN_PASSWORD)
 }
 
 #[cfg(test)]
