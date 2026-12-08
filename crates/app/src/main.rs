@@ -3,7 +3,8 @@
 mod ui;
 
 use gpui::{
-    App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size,
+    App, AppContext, Application, Bounds, TitlebarOptions, WindowBounds, WindowOptions, point, px,
+    size,
 };
 use gpui_component::Root;
 
@@ -13,14 +14,15 @@ fn main() {
         .run(|cx: &mut App| {
             gpui_component::init(cx);
             ui::bind_keys(cx);
-            let bounds = Bounds::centered(None, size(px(1050.), px(700.)), cx);
+            let bounds = Bounds::centered(None, size(px(1080.), px(700.)), cx);
             let result = cx.open_window(
                 WindowOptions {
                     window_bounds: Some(WindowBounds::Windowed(bounds)),
-                    window_min_size: Some(size(px(650.), px(450.))),
+                    window_min_size: Some(size(px(760.), px(480.))),
                     titlebar: Some(TitlebarOptions {
                         title: Some("远程桌面".into()),
-                        ..Default::default()
+                        appears_transparent: true,
+                        traffic_light_position: Some(point(px(9.), px(9.))),
                     }),
                     ..Default::default()
                 },

@@ -1,3 +1,4 @@
+use super::theme::{self, Tokens};
 use gpui::*;
 use gpui_component::{
     WindowExt,
@@ -12,25 +13,33 @@ pub fn open(
     cx: &mut App,
     action: impl Fn(&mut Window, &mut App) + Clone + 'static,
 ) {
-    window.open_dialog(cx, move |dialog, _, _| {
+    window.open_dialog(cx, move |dialog, _, cx| {
+        let t = Tokens::of(cx);
         let action = action.clone();
         dialog
             .title(title)
-            .width(px(430.))
+            .width(theme::DIALOG_W)
             .overlay_closable(false)
             .child(
                 div()
                     .flex()
                     .flex_col()
-                    .gap_5()
-                    .child(div().child(description.clone()))
+                    .gap_4()
+                    .child(
+                        div()
+                            .text_size(theme::FS_14)
+                            .text_color(t.text_muted)
+                            .child(description.clone()),
+                    )
                     .child(
                         div()
                             .flex()
                             .justify_end()
                             .gap_2()
+                            .pt_2()
                             .child(
                                 Button::new("cancel")
+                                    .outline()
                                     .label("取消")
                                     .on_click(|_, window, cx| window.close_dialog(cx)),
                             )

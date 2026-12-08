@@ -1,4 +1,7 @@
-use super::{AppView, confirm_modal, field, icon};
+use super::{
+    AppView, card, confirm_modal, field, icon, segmented_option, segmented_track,
+    theme::{self, Tokens},
+};
 use anyhow::{Context as _, Result, ensure};
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -68,6 +71,7 @@ impl OptionsForm {
 
 impl Render for OptionsForm {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tokens::of(cx);
         let mode = self.options.display_mode;
         let toggle = |id, label, get: fn(&mut RdpOptions) -> &mut bool| {
             let checked = *get(&mut self.options.clone());
@@ -79,34 +83,98 @@ impl Render for OptionsForm {
                     cx.notify();
                 }))
         };
-        div().flex().flex_col().gap_3()
-            .when(self.per_host, |el| el.child(Checkbox::new("override").label("自定义此主机设置").checked(self.enabled)
-                .on_click(cx.listener(|this, checked: &bool, _, cx| { this.enabled = *checked; cx.notify(); }))))
-            .when(self.enabled, |el| el
-                .child(div().flex().items_center().gap_2().child(div().text_sm().child("显示模式"))
-                    .children([
-                        ("fullscreen", "全屏", DisplayMode::Fullscreen),
-                        ("windowed", "窗口", DisplayMode::Windowed { width: 1280, height: 720 }),
-                        ("multimon", "多屏", DisplayMode::Multimon),
-                    ].into_iter().map(|(id, label, value)| {
-                        let active = std::mem::discriminant(&mode) == std::mem::discriminant(&value);
-                        Button::new(id).label(label).small()
-                            .with_variant(if active { gpui_component::button::ButtonVariant::Primary } else { gpui_component::button::ButtonVariant::Secondary })
-                            .on_click(cx.listener(move |this, _, _, cx| { this.options.display_mode = value; cx.notify(); }))
-                    })))
-                .when(matches!(mode, DisplayMode::Windowed { .. }), |el| el.child(
-                    div().flex().gap_2()
-                        .child(div().flex_1().child(field("宽度", &self.width)))
-                        .child(div().flex_1().child(field("高度", &self.height)))))
-                .child(div().grid().grid_cols(2).gap_2()
-                    .child(toggle("admin", "控制台会话", |o| &mut o.admin_session))
-                    .child(toggle("clipboard", "剪贴板", |o| &mut o.redirect_clipboard))
-                    .child(toggle("printers", "打印机", |o| &mut o.redirect_printers))
-                    .child(toggle("drives", "本地驱动器", |o| &mut o.redirect_drives))
-                    .child(toggle("smartcards", "智能卡", |o| &mut o.redirect_smartcards))
-                    .child(div().flex().items_center().gap_1()
-                        .child(toggle("cert", "跳过证书警告", |o| &mut o.skip_cert_warning))
-                        .child(icon("cert-info", IconName::Info, "仅用于可信网络。启用后会写入 Default.rdp，服务器证书验证失败时继续连接。")))))
+        div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .when(self.per_host, |el| {
+                el.child(
+                    Checkbox::new("override")
+                        .label("自定义此主机设置")
+                        .checked(self.enabled)
+                        .on_click(cx.listener(|this, checked: &bool, _, cx| {
+                            this.enabled = *checked;
+                            cx.notify();
+                        })),
+                )
+            })
+            .when(self.enabled, |el| {
+                el.child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap_1p5()
+                        .child(
+                            theme::type_detail(div().font_weight(FontWeight::MEDIUM), t)
+                                .child("显示模式"),
+                        )
+                        .child(
+                            segmented_track(t).children(
+                                [
+                                    ("fullscreen", "全屏", DisplayMode::Fullscreen),
+                                    (
+                                        "windowed",
+                                        "窗口",
+                                        DisplayMode::Windowed {
+                                            width: 1280,
+                                            height: 720,
+                                        },
+                                    ),
+                                    ("multimon", "多屏", DisplayMode::Multimon),
+                                ]
+                                .into_iter()
+                                .map(|(id, label, value)| {
+                                    let active = std::mem::discriminant(&mode)
+                                        == std::mem::discriminant(&value);
+                                    segmented_option(
+                                        id,
+                                        label,
+                                        active,
+                                        t,
+                                        cx.listener(move |this, _, _, cx| {
+                                            this.options.display_mode = value;
+                                            cx.notify();
+                                        }),
+                                    )
+                                }),
+                            ),
+                        ),
+                )
+                .when(matches!(mode, DisplayMode::Windowed { .. }), |el| {
+                    el.child(
+                        div()
+                            .grid()
+                            .grid_cols(2)
+                            .gap_3()
+                            .child(field("宽度", &self.width, t))
+                            .child(field("高度", &self.height, t)),
+                    )
+                })
+                .child(div().h(px(1.)).bg(t.line))
+                .child(
+                    div()
+                        .grid()
+                        .grid_cols(2)
+                        .gap_2p5()
+                        .child(toggle("admin", "控制台会话", |o| &mut o.admin_session))
+                        .child(toggle("clipboard", "剪贴板", |o| &mut o.redirect_clipboard))
+                        .child(toggle("printers", "打印机", |o| &mut o.redirect_printers))
+                        .child(toggle("drives", "本地驱动器", |o| &mut o.redirect_drives))
+                        .child(toggle("smartcards", "智能卡", |o| &mut o.redirect_smartcards))
+                        .child(
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap_1()
+                                .child(toggle("cert", "跳过证书警告", |o| &mut o.skip_cert_warning))
+                                .child(icon(
+                                    "cert-info",
+                                    IconName::Info,
+                                    "仅用于可信网络。启用后会写入 Default.rdp，服务器证书验证失败时继续连接。",
+                                )),
+                        ),
+                )
+            })
     }
 }
 
@@ -118,7 +186,7 @@ struct ExportOptions {
 impl Render for ExportOptions {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         Checkbox::new("plaintext")
-            .label("包含明文密码")
+            .label("导出时包含明文密码")
             .checked(self.plaintext)
             .on_click(cx.listener(|this, checked: &bool, _, cx| {
                 this.plaintext = *checked;
@@ -183,42 +251,115 @@ fn transfer(
 pub fn open(app: Entity<AppView>, options: RdpOptions, window: &mut Window, cx: &mut App) {
     let options = cx.new(|cx| OptionsForm::new(options, true, false, window, cx));
     let export = cx.new(|_| ExportOptions::default());
-    window.open_dialog(cx, move |dialog, window, _| {
+    window.open_dialog(cx, move |dialog, window, cx| {
+        let t = Tokens::of(cx);
         let save_app = app.clone();
         let save_options = options.clone();
         let buttons = |exporting| {
-            div().flex().gap_2().children([("JSON", Format::Json), ("CSV", Format::Csv)].map(|(label, format)| {
-                let app = app.clone();
-                let export = export.clone();
-                Button::new(SharedString::from(format!("{exporting}-{label}"))).outline().small().label(label)
-                    .on_click(move |_, window, cx| {
-                        let plaintext = exporting && export.read(cx).plaintext;
-                        if plaintext {
-                            let app = app.clone();
-                            confirm_modal::open("导出明文密码", "导出文件将包含可直接读取的密码。任何获得该文件的人都能查看密码。".into(),
-                                "导出明文密码", window, cx, move |window, cx| transfer(app.clone(), true, format, true, window, cx));
-                        } else {
-                            transfer(app.clone(), exporting, format, false, window, cx);
-                        }
-                    })
-            }))
+            div()
+                .flex()
+                .gap_2()
+                .children([("JSON", Format::Json), ("CSV", Format::Csv)].map(|(label, format)| {
+                    let app = app.clone();
+                    let export = export.clone();
+                    Button::new(SharedString::from(format!("{exporting}-{label}")))
+                        .outline()
+                        .small()
+                        .label(label)
+                        .on_click(move |_, window, cx| {
+                            let plaintext = exporting && export.read(cx).plaintext;
+                            if plaintext {
+                                let app = app.clone();
+                                confirm_modal::open(
+                                    "导出明文密码",
+                                    "导出文件将包含可直接读取的密码。任何获得该文件的人都能查看密码。"
+                                        .into(),
+                                    "导出明文密码",
+                                    window,
+                                    cx,
+                                    move |window, cx| {
+                                        transfer(app.clone(), true, format, true, window, cx)
+                                    },
+                                );
+                            } else {
+                                transfer(app.clone(), exporting, format, false, window, cx);
+                            }
+                        })
+                }))
         };
-        dialog.title("全局设置").width(px(490.)).child(
-            div().id("settings-form").max_h((window.viewport_size().height - px(150.)).max(px(225.))).overflow_y_scroll().flex().flex_col().gap_4()
-                .child(options.clone())
-                .child(div().flex().items_center().justify_between().child("导入连接").child(buttons(false)))
-                .child(div().flex().items_center().justify_between().child("导出连接").child(buttons(true)))
-                .child(export.clone())
-                .child(div().flex().justify_end().gap_2()
-                    .child(Button::new("cancel").label("取消").on_click(|_, window, cx| window.close_dialog(cx)))
-                    .child(Button::new("save").primary().label("保存").on_click(move |_, window, cx| {
-                        let result = save_options.read(cx).value(cx).and_then(|options| save_app.update(cx, |this, cx| {
-                            this.change(|config| { config.rdp_defaults = options; Ok(()) }, cx)
-                        }));
-                        match result {
-                            Ok(()) => window.close_dialog(cx),
-                            Err(error) => AppView::notify(Err::<String, _>(error), window, cx),
-                        }
-                    }))))
+
+        let transfer_card = div()
+            .flex()
+            .flex_col()
+            .gap_3()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_size(theme::FS_14).text_color(t.text).child("导入连接"))
+                    .child(buttons(false)),
+            )
+            .child(div().h(px(1.)).bg(t.line))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(div().text_size(theme::FS_14).text_color(t.text).child("导出连接"))
+                    .child(buttons(true)),
+            )
+            .child(export.clone());
+
+        dialog.title("全局设置").width(theme::DIALOG_W_WIDE).child(
+            div()
+                .id("settings-form")
+                .max_h((window.viewport_size().height - px(150.)).max(px(240.)))
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap_4()
+                .child(card("默认连接选项", options.clone(), t))
+                .child(card("数据导入与导出", transfer_card, t))
+                .child(
+                    div()
+                        .flex()
+                        .justify_end()
+                        .gap_2()
+                        .pt_2()
+                        .child(
+                            Button::new("cancel")
+                                .outline()
+                                .label("取消")
+                                .on_click(|_, window, cx| window.close_dialog(cx)),
+                        )
+                        .child(
+                            Button::new("save")
+                                .primary()
+                                .label("保存设置")
+                                .on_click(move |_, window, cx| {
+                                    let result = save_options.read(cx).value(cx).and_then(
+                                        |options| {
+                                            save_app.update(cx, |this, cx| {
+                                                this.change(
+                                                    |config| {
+                                                        config.rdp_defaults = options;
+                                                        Ok(())
+                                                    },
+                                                    cx,
+                                                )
+                                            })
+                                        },
+                                    );
+                                    match result {
+                                        Ok(()) => window.close_dialog(cx),
+                                        Err(error) => {
+                                            AppView::notify(Err::<String, _>(error), window, cx)
+                                        }
+                                    }
+                                }),
+                        ),
+                ),
+        )
     });
 }

@@ -1,8 +1,11 @@
-use super::{AppView, confirm_modal, connection_modal, icon};
+use super::{
+    AppView, confirm_modal, connection_modal, icon,
+    theme::{self, Tokens},
+};
 use gpui::{prelude::*, *};
 use gpui_component::{
-    ActiveTheme, IconName, StyledExt, WindowExt,
-    button::{Button, ButtonVariants},
+    Icon, IconName, WindowExt,
+    menu::{ContextMenuExt, DropdownMenu, PopupMenu, PopupMenuItem},
     tooltip::Tooltip,
 };
 use rust_remote_core::{
@@ -31,61 +34,174 @@ impl DraggedConnection {
 
 impl Render for DraggedConnection {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = Tokens::of(cx);
         div()
             .px_3()
-            .py_2()
-            .rounded_md()
-            .bg(cx.theme().popover)
-            .border_1()
-            .border_color(cx.theme().primary)
+            .py_1p5()
+            .rounded(theme::R_8)
+            .bg(t.overlay)
+            .shadow(theme::elev_float(t))
+            .text_size(theme::FS_13)
+            .text_color(t.text)
             .child(self.name.clone())
     }
+}
+
+fn build_row_menu(menu: PopupMenu, app: Entity<AppView>, entry: Connection) -> PopupMenu {
+    let id_connect = entry.id.clone();
+    let app_connect = app.clone();
+    let address = entry.address.clone();
+    let id_pin = entry.id.clone();
+    let app_pin = app.clone();
+    let pinned = entry.pinned;
+    let edit_entry = entry.clone();
+    let app_edit = app.clone();
+    let delete_entry = entry;
+    let app_delete = app;
+
+    menu.min_w(px(168.))
+        .item(
+            PopupMenuItem::new("连接")
+                .icon(IconName::ExternalLink)
+                .on_click(move |_, window, cx| {
+                    app_connect.update(cx, |this, cx| {
+                        this.select(id_connect.clone(), window, cx);
+                        this.connect(&id_connect, window, cx);
+                    });
+                }),
+        )
+        .item(
+            PopupMenuItem::new("复制地址")
+                .icon(IconName::Copy)
+                .on_click(move |_, window, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(address.clone()));
+                    AppView::notify(Ok("已复制地址"), window, cx);
+                }),
+        )
+        .item(
+            PopupMenuItem::new(if pinned { "取消置顶" } else { "置顶" })
+                .icon(if pinned {
+                    IconName::StarOff
+                } else {
+                    IconName::Star
+                })
+                .on_click(move |_, window, cx| {
+                    let result = app_pin.update(cx, |this, cx| {
+                        this.change(|config| store::toggle_pin(config, &id_pin), cx)
+                    });
+                    if let Err(error) = result {
+                        AppView::notify(Err::<String, _>(error), window, cx);
+                    }
+                }),
+        )
+        .item(
+            PopupMenuItem::new("编辑连接")
+                .icon(IconName::Settings2)
+                .on_click(move |_, window, cx| {
+                    if window.has_active_dialog(cx) {
+                        return;
+                    }
+                    let (groups, rdp_defaults) = {
+                        let config = &app_edit.read(cx).config;
+                        (config.groups.clone(), config.rdp_defaults.clone())
+                    };
+                    connection_modal::open(
+                        app_edit.clone(),
+                        groups,
+                        rdp_defaults,
+                        edit_entry.clone(),
+                        true,
+                        window,
+                        cx,
+                    );
+                }),
+        )
+        .separator()
+        .item(
+            PopupMenuItem::new("删除连接")
+                .icon(IconName::Delete)
+                .on_click(move |_, window, cx| {
+                    if window.has_active_dialog(cx) {
+                        return;
+                    }
+                    let app = app_delete.clone();
+                    let id = delete_entry.id.clone();
+                    confirm_modal::open(
+                        "删除连接",
+                        format!(
+                            "将永久删除「{}」（{}）。此操作无法撤销。",
+                            delete_entry.name, delete_entry.address
+                        ),
+                        "永久删除",
+                        window,
+                        cx,
+                        move |window, cx| {
+                            let result = app.update(cx, |this, cx| {
+                                this.change(
+                                    |config| {
+                                        store::delete(config, &id);
+                                        Ok(())
+                                    },
+                                    cx,
+                                )
+                            });
+                            AppView::notify(result.map(|_| "连接已删除"), window, cx);
+                        },
+                    );
+                }),
+        )
 }
 
 pub fn row(
     entry: &Connection,
     selected: bool,
     boundary: bool,
+    show_group_chip: bool,
+    t: Tokens,
     cx: &Context<AppView>,
 ) -> impl IntoElement {
     let pinned = entry.pinned;
-    let accent = cx.theme().primary;
-    let border = cx.theme().border;
-    let surface = cx.theme().popover;
-    let muted = cx.theme().muted_foreground;
-    let foreground = cx.theme().foreground;
-    let mono = cx.theme().mono_font_family.clone();
     let id = &entry.id;
     let group = SharedString::from(format!("row-{id}"));
     let note = SharedString::from(entry.note.clone());
-    let edit = entry.clone();
-    let delete = entry.clone();
     let address = entry.address.clone();
     let motion_id = id.clone();
     let drop_id = id.clone();
     let hover_id = id.clone();
     let select_id = id.clone();
     let connect_id = id.clone();
-    let pin_id = id.clone();
     let app = cx.entity();
+    let menu_entry_ctx = entry.clone();
+    let menu_entry_btn = entry.clone();
+    let app_menu_ctx = app.clone();
+    let app_menu_btn = app.clone();
     let element_id = |control| SharedString::from(format!("{control}-{id}"));
 
-    div()
+    let row_el = div()
         .id(group.clone())
         .group(group.clone())
+        .mx_3()
+        .my_0p5()
+        .px_2()
+        .h(theme::H_ROW)
+        .rounded(theme::R_8)
         .flex()
         .items_center()
         .gap_3()
-        .px_5()
-        .py_3()
+        .cursor_pointer()
         .border_color(Hsla::transparent_black())
-        .when(boundary, |el| el.border_t_1().border_color(border))
         .bg(if selected {
-            accent.opacity(0.14)
+            t.signal_wash
         } else {
-            surface
+            Hsla::transparent_black()
         })
-        .hover(|style| style.bg(accent.opacity(0.08)))
+        .hover(move |style| {
+            style.bg(if selected {
+                t.signal_wash_hover
+            } else {
+                t.wash
+            })
+        })
         .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
             if window.has_active_dialog(cx) {
                 return;
@@ -95,6 +211,15 @@ pub fn row(
                 this.connect(&select_id, window, cx);
             }
         }))
+        .on_drag(
+            DraggedConnection {
+                id: id.clone(),
+                name: entry.name.clone(),
+                pinned,
+                insertion: Rc::default(),
+            },
+            |value, _, _, cx| cx.new(|_| value.clone()),
+        )
         .on_drag_move::<DraggedConnection>(move |event, window, cx| {
             let position = event.event.position;
             if event.bounds.contains(&position) {
@@ -118,8 +243,8 @@ pub fn row(
                 return style;
             }
             match dragged.insertion_at(&hover_id) {
-                Insertion::Before => style.border_t_2().border_color(accent),
-                Insertion::After => style.border_b_2().border_color(accent),
+                Insertion::Before => style.border_t_2().border_color(t.signal),
+                Insertion::After => style.border_b_2().border_color(t.signal),
             }
         })
         .can_drop(move |data, _, _| {
@@ -146,124 +271,110 @@ pub fn row(
                 }
             }),
         )
+        // Name column (Regular weight, matching Arke list ergonomics)
         .child(
             div()
-                .id(element_id("drag"))
-                .w_5()
-                .flex_none()
-                .cursor_grab()
-                .text_color(muted)
-                .opacity(0.)
-                .group_hover(group, |style| style.opacity(1.))
-                .child(IconName::Menu)
-                .on_drag(
-                    DraggedConnection {
-                        id: id.clone(),
-                        name: entry.name.clone(),
-                        pinned,
-                        insertion: Rc::default(),
-                    },
-                    |value, _, _, cx| cx.new(|_| value.clone()),
-                ),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_col()
                 .flex_1()
-                .min_w_0()
-                .gap_1()
+                .min_w(px(150.))
+                .flex()
+                .items_center()
+                .gap_2()
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .min_w_0()
-                        .when(pinned, |el| {
-                            el.child(div().text_color(accent).child(IconName::Star))
-                        })
+                        .flex_none()
+                        .text_color(if pinned { t.signal } else { t.text_subtle })
                         .child(
-                            div()
-                                .min_w_0()
-                                .font_semibold()
-                                .truncate()
-                                .child(entry.name.clone()),
-                        )
-                        .when_some(entry.group.clone(), |el, group| {
-                            el.child(
-                                div()
-                                    .max_w(px(126.))
-                                    .px_2()
-                                    .rounded_full()
-                                    .truncate()
-                                    .text_xs()
-                                    .text_color(muted)
-                                    .bg(accent.opacity(0.10))
-                                    .child(group),
-                            )
-                        }),
+                            Icon::new(if pinned {
+                                IconName::Star
+                            } else {
+                                IconName::SquareTerminal
+                            })
+                            .size(px(14.)),
+                        ),
                 )
                 .child(
                     div()
-                        .flex()
-                        .items_center()
-                        .gap_3()
                         .min_w_0()
-                        .text_sm()
-                        .text_color(muted)
-                        .child(
+                        .text_size(theme::FS_13)
+                        .text_color(t.text)
+                        .truncate()
+                        .child(entry.name.clone()),
+                )
+                .when(show_group_chip, |el| {
+                    el.when_some(entry.group.clone(), |el, group_name| {
+                        el.child(
                             div()
-                                .font_family(mono.clone())
-                                .text_color(foreground)
+                                .flex_none()
+                                .max_w(px(92.))
+                                .px_1p5()
+                                .py_0p5()
+                                .rounded(theme::R_4)
+                                .bg(t.wash)
+                                .text_size(theme::FS_11)
+                                .text_color(t.text_subtle)
                                 .truncate()
-                                .child(entry.address.clone()),
+                                .child(group_name),
                         )
-                        .when(!entry.username.is_empty(), |el| {
-                            el.child(
-                                div()
-                                    .font_family(mono)
-                                    .truncate()
-                                    .child(entry.username.clone()),
-                            )
-                        })
-                        .when(!note.is_empty(), |el| {
-                            el.child(
-                                div()
-                                    .id(element_id("note"))
-                                    .min_w_0()
-                                    .truncate()
-                                    .child(note.clone())
-                                    .tooltip(move |window, cx| {
-                                        Tooltip::new(note.clone()).build(window, cx)
-                                    }),
-                            )
-                        }),
-                ),
+                    })
+                }),
         )
+        // Address column (crisp tabular UI font, not heavy monospace)
         .child(
             div()
-                .flex()
+                .w(px(190.))
                 .flex_none()
+                .text_size(theme::FS_12)
+                .text_color(t.text_muted)
+                .truncate()
+                .child(entry.address.clone()),
+        )
+        // Username column
+        .child(
+            div()
+                .w(px(120.))
+                .flex_none()
+                .text_size(theme::FS_12)
+                .text_color(t.text_subtle)
+                .truncate()
+                .child(entry.username.clone()),
+        )
+        // Note column
+        .child(
+            div()
+                .id(element_id("note"))
+                .flex_1()
+                .min_w(px(80.))
+                .text_size(theme::FS_12)
+                .text_color(t.text_subtle)
+                .truncate()
+                .child(note.clone())
+                .when(!note.is_empty(), |el| {
+                    el.tooltip(move |window, cx| Tooltip::new(note.clone()).build(window, cx))
+                }),
+        )
+        // Hover / Selected quiet actions
+        .child(
+            div()
+                .w(px(80.))
+                .flex_none()
+                .flex()
                 .items_center()
-                .gap_1()
+                .justify_end()
+                .gap_0p5()
+                .opacity(if selected { 1. } else { 0. })
+                .group_hover(group, |style| style.opacity(1.))
+                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(
-                    icon(
-                        element_id("pin"),
-                        if pinned {
-                            IconName::StarOff
-                        } else {
-                            IconName::Star
-                        },
-                        if pinned { "取消置顶" } else { "置顶" },
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        cx.stop_propagation();
-                        if let Err(error) =
-                            this.change(|config| store::toggle_pin(config, &pin_id), cx)
-                        {
-                            AppView::notify(Err::<String, _>(error), window, cx);
-                        }
-                    })),
+                    icon(element_id("connect"), IconName::ExternalLink, "连接").on_click(
+                        cx.listener(move |this, event: &ClickEvent, window, cx| {
+                            cx.stop_propagation();
+                            if event.click_count() > 1 || window.has_active_dialog(cx) {
+                                return;
+                            }
+                            this.select(connect_id.clone(), window, cx);
+                            this.connect(&connect_id, window, cx);
+                        }),
+                    ),
                 )
                 .child(
                     icon(element_id("copy"), IconName::Copy, "复制地址").on_click(
@@ -275,74 +386,22 @@ pub fn row(
                     ),
                 )
                 .child(
-                    icon(element_id("edit"), IconName::Settings2, "编辑连接").on_click(
-                        move |_, window, cx| {
-                            cx.stop_propagation();
-                            if window.has_active_dialog(cx) {
-                                return;
-                            }
-                            let (groups, rdp_defaults) = {
-                                let config = &app.read(cx).config;
-                                (config.groups.clone(), config.rdp_defaults.clone())
-                            };
-                            connection_modal::open(
-                                app.clone(),
-                                groups,
-                                rdp_defaults,
-                                edit.clone(),
-                                true,
-                                window,
-                                cx,
-                            );
-                        },
-                    ),
-                )
-                .child(
-                    icon(element_id("delete"), IconName::Delete, "删除连接").on_click(cx.listener(
-                        move |_, _, window, cx| {
-                            cx.stop_propagation();
-                            if window.has_active_dialog(cx) {
-                                return;
-                            }
-                            let app = cx.entity();
-                            let id = delete.id.clone();
-                            confirm_modal::open(
-                                "删除连接",
-                                format!(
-                                    "将永久删除「{}」（{}）。此操作无法撤销。",
-                                    delete.name, delete.address
-                                ),
-                                "删除",
-                                window,
-                                cx,
-                                move |window, cx| {
-                                    let result = app.update(cx, |this, cx| {
-                                        this.change(
-                                            |config| {
-                                                store::delete(config, &id);
-                                                Ok(())
-                                            },
-                                            cx,
-                                        )
-                                    });
-                                    AppView::notify(result.map(|_| "连接已删除"), window, cx);
-                                },
-                            );
-                        },
-                    )),
-                )
-                .child(
-                    Button::new(element_id("connect"))
-                        .primary()
-                        .label("连接")
-                        .on_click(cx.listener(move |this, event: &ClickEvent, window, cx| {
-                            cx.stop_propagation();
-                            if event.click_count() > 1 || window.has_active_dialog(cx) {
-                                return;
-                            }
-                            this.select(connect_id.clone(), window, cx);
-                            this.connect(&connect_id, window, cx);
-                        })),
+                    icon(element_id("more"), IconName::Ellipsis, "更多操作")
+                        .dropdown_menu_with_anchor(Corner::TopRight, move |menu, _, _| {
+                            build_row_menu(menu, app_menu_btn.clone(), menu_entry_btn.clone())
+                        }),
                 ),
         )
+        .context_menu(move |menu, _, _| {
+            build_row_menu(menu, app_menu_ctx.clone(), menu_entry_ctx.clone())
+        });
+
+    div()
+        .id(element_id("row-wrap"))
+        .flex()
+        .flex_col()
+        .when(boundary, |el| {
+            el.child(div().h(px(1.)).mx_4().my_1p5().bg(t.line))
+        })
+        .child(row_el)
 }
